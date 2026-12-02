@@ -29,9 +29,53 @@ spring:
               predicates:
                 - Path=/api/v1/noticias/**,/api/v1/contactos/**
 
+            # Rutas agregadas de OpenAPI 3 para Swagger UI unificado en el API Gateway
+            - id: ms-usuarios-openapi
+              uri: lb://ms-usuarios
+              predicates:
+                - Path=/v3/api-docs/ms-usuarios
+              filters:
+                - SetPath=/v3/api-docs
+
+            - id: ms-catalogo-openapi
+              uri: lb://ms-catalogo
+              predicates:
+                - Path=/v3/api-docs/ms-catalogo
+              filters:
+                - SetPath=/v3/api-docs
+
+            - id: ms-ventas-openapi
+              uri: lb://ms-ventas
+              predicates:
+                - Path=/v3/api-docs/ms-ventas
+              filters:
+                - SetPath=/v3/api-docs
+
+            - id: ms-contenido-openapi
+              uri: lb://ms-contenido
+              predicates:
+                - Path=/v3/api-docs/ms-contenido
+              filters:
+                - SetPath=/v3/api-docs
+
 eureka:
   client:
     service-url:
       defaultZone: http://localhost:8761/eureka/
   instance:
     prefer-ip-address: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    operationsSorter: method
+    urlsPrimaryName: ms-usuarios (Auth, Usuarios y Ubicacion)
+    urls:
+      - name: ms-usuarios (Auth, Usuarios y Ubicacion)
+        url: /v3/api-docs/ms-usuarios
+      - name: ms-catalogo (Productos, Categorias y Stock)
+        url: /v3/api-docs/ms-catalogo
+      - name: ms-ventas (Boletas, Checkout y Dashboard)
+        url: /v3/api-docs/ms-ventas
+      - name: ms-contenido (Blog y Contacto)
+        url: /v3/api-docs/ms-contenido
