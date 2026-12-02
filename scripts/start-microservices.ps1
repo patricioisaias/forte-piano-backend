@@ -16,6 +16,11 @@ Set-Location $root
 $logsDir = Join-Path $root "logs"
 if (!(Test-Path $logsDir)) { New-Item -ItemType Directory -Path $logsDir -Force | Out-Null }
 
+# Detener instancias previas para evitar bloqueos de archivos .jar en Windows y conflictos de puertos
+Write-Host "Verificando y deteniendo instancias previas de microservicios..." -ForegroundColor DarkCyan
+& (Join-Path $PSScriptRoot "stop-microservices.ps1")
+Start-Sleep -Seconds 2
+
 $servicios = @(
     @{ Nombre = "eureka-server"; Puerto = 8761; Jar = "eureka-server\target\eureka-server-2.0.0-SNAPSHOT.jar" },
     @{ Nombre = "ms-usuarios";   Puerto = 8081; Jar = "ms-usuarios\target\ms-usuarios-2.0.0-SNAPSHOT.jar" },
