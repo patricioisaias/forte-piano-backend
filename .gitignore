@@ -35,3 +35,7 @@ build/
 ### Python ###
 __pycache__/
 *.py[cod]
+
+### Microservicios (logs y PIDs locales) ###
+logs/
+.microservices-pids.json

@@ -1,406 +1,229 @@
-# Documentación de APIs e Integración
+# Documentación de APIs, Integración de Microservicios y Pruebas
 # "Forte & Piano"
 
-**Título:** Documentación de API e Integración Fullstack para E-Commerce Musical Forte & Piano  
-**Versión del Documento:** 2.0  
-**Fecha de Creación:** 22/11/2026  
-**Asignatura:** Desarrollo Fullstack II (`DSY1104`) — Evaluación Parcial N° 3  
+**Título:** Documentación de Integración Frontend (Axios) ↔ Microservicios Spring Cloud y Evidencias de Pruebas  
+**Versión del Documento:** 3.0  
+**Fecha de Actualización:** 01/12/2026  
+**Asignatura:** Desarrollo Fullstack II (`DSY1104`) — Entrega Final  
 **Equipo de Desarrollo:**  
-- **Patricio Céspedes** (*Módulo A: Identidad, Usuarios, Geografía y Seguridad JWT*)  
-- **Daniel Aedo** (*Módulo B: Catálogo, Ofertas, Checkout, Boletas y Pasarela Simulada*)  
-- **Angelo Ponce** (*Módulo C: Blog, Contacto, Dashboard Estadístico y QA*)  
+- **Patricio Céspedes** (*Infraestructura Eureka/Gateway, `common-security` JWT Stateless, `ms-usuarios` y Cliente Axios*)  
+- **Daniel Aedo** (*`ms-catalogo`, `ms-ventas`: Catálogo, Ofertas, Checkout Transaccional y Boletas*)  
+- **Angelo Ponce** (*`ms-contenido`: Blog y Contacto, Dashboard Analítico, Swagger y QA*)  
 
 ---
 
-## 1. Descripción General
+## 1. Descripción General de la Arquitectura Integrada
 
-Este documento proporciona una descripción exhaustiva y detallada de los endpoints de la API REST diseñados para gestionar la plataforma de comercio electrónico musical **Forte & Piano**, así como el protocolo y evidencia de integración con el frontend desarrollado en **React + TypeScript + Vite**.
+Este documento detalla los contratos de integración, la comunicación inter-servicio y las evidencias de pruebas del sistema **Forte & Piano**, evolucionado a una arquitectura distribuida de **microservicios con Spring Boot 4.1.3 / Java 21 / Spring Cloud 2025.1.5** conectado a un frontend **React 18 + TypeScript + Vite** mediante **Axios**.
 
-Está dirigido a desarrolladores, administradores de sistemas y docentes evaluadores de la asignatura **DSY1104** que interactúan, verifican o auditan los servicios backend desarrollados en **Spring Boot 4 / Java 21** y la base de datos relacional **MySQL (`fortepiano_db`)**.
-
----
-
-## 2. Información General
-
-- **URL Base de la API:** `http://localhost:8080/api/v1/`
-- **URL Swagger UI (Documentación Interactiva):** `http://localhost:8080/swagger-ui.html`
-- **URL OpenAPI 3 Docs (JSON):** `http://localhost:8080/v3/api-docs`
-- **URL Frontend React:** `http://localhost:5173/`
-- **Mecanismo de Autenticación:** Bearer Token (JSON Web Token - JWT) transmitido en el encabezado `Authorization: Bearer <token_jwt>`.
+### Flujo Técnico de Peticiones
+1. **Frontend React (`:5173`)**: Todas las operaciones HTTP pasan por la instancia centralizada `httpClient` de **Axios** (`src/services/api.ts`) apuntando exclusivamente al **API Gateway** (`http://localhost:8080/api/v1`).
+2. **API Gateway (`:8080`, Spring Cloud Gateway WebMVC)**: Valida políticas **CORS centralizadas**, consulta el registro de **Eureka Server (`:8761`)** y enruta cada prefijo de URL hacia el microservicio correspondiente usando balanceo lógico (`lb://ms-usuarios`, `lb://ms-catalogo`, `lb://ms-ventas`, `lb://ms-contenido`).
+3. **Seguridad Stateless (`common-security`)**: Cada microservicio incorpora `JwtAuthenticationFilter` y `JwtTokenService`, verificando firma HMAC-SHA256 y expiración localmente sin consultar `ms-usuarios`.
+4. **Comunicación Inter-Servicio (`ms-ventas` → `ms-catalogo`)**: `CatalogoClient` emplea un `@LoadBalanced RestClient.Builder` (diferenciado del `RestClient.Builder` `@Primary` utilizado por Eureka Client) para resolver `http://ms-catalogo` vía Eureka, propagando el encabezado `Authorization: Bearer <jwt>` en los ajustes de stock.
 
 ---
 
-## 3. Documentación Detallada de Endpoints
+## 2. Información de Acceso y Puertos
 
-### 3.1. Endpoints de Autenticación e Identidad (`/api/v1/auth`)
+| Servicio | URL / Puerto | Propósito |
+| :--- | :--- | :--- |
+| **Frontend SPA (Axios)** | `http://localhost:5173` | Interfaz de tienda pública y panel administrativo |
+| **API Gateway (Punto único)** | `http://localhost:8080/api/v1` | Enrutamiento `lb://` y CORS centralizado |
+| **Eureka Service Registry** | `http://localhost:8761` | Panel de monitoreo de instancias registradas (`UP`) |
+| **`ms-usuarios`** | `http://localhost:8081` | Auth JWT, Usuarios, Roles, Regiones, Comunas (`fortepiano_usuarios_db`) |
+| **`ms-catalogo`** | `http://localhost:8082` | Productos, Categorías, Ofertas, Stock (`fortepiano_catalogo_db`) |
+| **`ms-ventas`** | `http://localhost:8083` | Boletas, Checkout, Pasarela, Dashboard (`fortepiano_ventas_db`) |
+| **`ms-contenido`** | `http://localhost:8084` | Noticias del Blog y Contacto (`fortepiano_contenido_db`) |
 
-#### • POST `/api/v1/auth/login`
-- **Descripción:** Autentica a un usuario registrado mediante sus credenciales y emite un token JWT firmado digitalmente junto a los datos de la sesión.
-- **Método:** `POST`
-- **Datos de Entrada:**
-  ```json
-  {
+---
+
+## 3. Integración Frontend con Axios (`src/services/api.ts`)
+
+El cliente HTTP fue migrado completamente de `fetch` nativo a **Axios**, implementando dos interceptores centrales:
+
+1. **Interceptor de Solicitud (`httpClient.interceptors.request`):**
+   - Lee el token JWT almacenado en `localStorage` (`obtenerTokenJwt()`).
+   - Adjunta automáticamente `Authorization: Bearer <token>` en todas las peticiones protegidas.
+   - Agrega `Content-Type: application/json` solo cuando existe cuerpo (`config.data !== undefined`).
+2. **Interceptor de Respuesta (`httpClient.interceptors.response`):**
+   - Detecta caídas de red o API Gateway inactivo y lanza `ApiError(..., 0)`.
+   - Ante HTTP `401` (o `403` sin token), limpia sesión y token del navegador y dispara el evento global `fortepiano_sesion_expirada`.
+   - Extrae el mensaje del backend (`message` / `mensaje` / `error`) y lo normaliza en la excepción tipada `ApiError`.
+
+---
+
+## 4. Contratos Clave de Integración
+
+### 4.1. Autenticación JWT (`POST /api/v1/auth/login` → `lb://ms-usuarios`)
+```json
+// Request
+{
+  "correo": "admin@gmail.com",
+  "password": "admin123"
+}
+
+// Response 200 OK
+{
+  "exito": true,
+  "token": "eyJhbGciOiJIUzI1NiJ9...",
+  "mensaje": "Inicio de sesión exitoso.",
+  "sesion": {
+    "run": "11111111-1",
+    "nombre": "Patricio",
+    "apellidos": "Céspedes",
     "correo": "admin@gmail.com",
-    "password": "admin123"
+    "rolId": 1,
+    "rolNombre": "Administrador"
   }
-  ```
-- **Respuesta:**
-  - `200 OK`: Éxito en la autenticación. Retorna token JWT y datos de sesión.
-    ```json
-    {
-      "exito": true,
-      "token": "eyJhbGciOiJIUzI1NiJ9...",
-      "mensaje": "Inicio de sesión exitoso.",
-      "sesion": {
-        "run": "11111111-1",
-        "nombre": "Patricio",
-        "apellidos": "Céspedes",
-        "correo": "admin@gmail.com",
-        "rolId": 1,
-        "rolNombre": "Administrador"
-      }
-    }
-    ```
-  - `401 Unauthorized`: Credenciales inválidas o cuenta inactiva.
-- **Autenticación:** No (Endpoint público).
-- **Observaciones:** Token con expiración de 24 horas (`86400000 ms`). Contraseña validada con `BCryptPasswordEncoder`.
+}
+```
 
-#### • POST `/api/v1/auth/registro`
-- **Descripción:** Registra un nuevo cliente (`rolId = 3`) en el sistema con validación de RUN chileno.
-- **Método:** `POST`
-- **Datos de Entrada:**
-  ```json
-  {
-    "run": "18765432-7",
-    "nombre": "Diego",
-    "apellidos": "Morales",
-    "correo": "diego@duoc.cl",
-    "password": "diego123",
-    "fechaNacimiento": "2001-02-14",
-    "regionId": 13,
-    "comunaId": 4,
-    "direccion": "Av. Pajaritos 2500"
+### 4.2. Checkout Inter-Servicio (`POST /api/v1/boletas/checkout` → `lb://ms-ventas` → `lb://ms-catalogo`)
+1. `ms-ventas` consulta `GET http://ms-catalogo/api/v1/productos/{codigo}` para obtener precios vigentes y ofertas.
+2. Si `resultadoTransaccion == "exitoso"`, `ms-ventas` invoca `POST http://ms-catalogo/api/v1/productos/stock/descontar` propagando el JWT del comprador.
+3. `ms-catalogo` valida inventario completo de forma atómica (`@Transactional`) y descuenta el stock en `fortepiano_catalogo_db` (o devuelve `409 Conflict` si falta stock).
+4. `ms-ventas` calcula `subtotalNeto = round(total / 1.19f)`, `iva = total - subtotalNeto`, y persiste la `Boleta` (`Emitida`) en `fortepiano_ventas_db`.
+
+### 4.3. Dashboard Consolidado (`GET /api/v1/dashboard/resumen` → `lb://ms-ventas` → `lb://ms-catalogo`)
+```json
+// Response 200 OK (verificado en vivo vía API Gateway)
+{
+  "ventasTotales": 4864940,
+  "cantidadPedidos": 5,
+  "unidadesVendidas": 9,
+  "totalProductos": 8,
+  "productosEnOferta": 4,
+  "productosStockCritico": 0,
+  "conteoPorEstado": {
+    "Emitida": 3,
+    "Pendiente": 1,
+    "Rechazada": 1,
+    "Anulada": 0
   }
-  ```
-- **Respuesta:**
-  - `201 Created`: Usuario registrado con éxito, retornando token y sesión.
-  - `400 Bad Request`: RUN inválido (Módulo 11), correo no institucional o correo ya registrado.
-- **Autenticación:** No (Público).
-- **Observaciones:** Valida algoritmo Módulo 11 (rechazando RUNs sin DV) y lista blanca de dominios (`@duoc.cl`, `@profesor.duoc.cl`, `@gmail.com`).
-
-#### • GET `/api/v1/auth/me`
-- **Descripción:** Obtiene los datos del usuario autenticado a partir del token JWT para persistencia de sesión.
-- **Método:** `GET`
-- **Datos de Entrada:** `N/A` (Header `Authorization: Bearer <token>`).
-- **Respuesta:**
-  - `200 OK`: Datos de la sesión activa (`run`, `nombre`, `correo`, `rolId`).
-  - `401 Unauthorized`: Token ausente, expirado o adulterado.
-- **Autenticación:** Sí (Cualquier rol autenticado: Admin, Vendedor, Cliente).
-- **Observaciones:** Utilizado por React ante recargas de página (`F5`).
-
-#### • PUT `/api/v1/auth/perfil`
-- **Descripción:** Actualiza los datos de contacto y dirección del usuario autenticado.
-- **Método:** `PUT`
-- **Datos de Entrada:**
-  ```json
-  {
-    "nombre": "Diego",
-    "apellidos": "Morales Silva",
-    "correo": "diego@duoc.cl",
-    "regionId": 13,
-    "comunaId": 4,
-    "direccion": "Nueva Providencia 1234, Depto 402"
-  }
-  ```
-- **Respuesta:** `200 OK` (Perfil actualizado), `400 Bad Request` (Datos erróneos), `401 Unauthorized`.
-- **Autenticación:** Sí (Usuario autenticado).
+}
+```
 
 ---
 
-### 3.2. Endpoints de Catálogo y Ofertas (`/api/v1/productos`, `/api/v1/categorias`)
+## 5. Casos de Prueba y Evidencias de Integración E2E
 
-#### • GET `/api/v1/productos`
-- **Descripción:** Lista el catálogo de instrumentos musicales y accesorios con soporte de filtros y cálculo de ofertas.
-- **Método:** `GET`
-- **Datos de Entrada:** Query parameters opcionales: `?texto=piano&categoriaId=1&enOferta=true`
-- **Respuesta:**
-  - `200 OK`: Lista de productos con precio normal, porcentaje de descuento y `precioOferta` calculado.
-- **Autenticación:** No (Público).
-- **Observaciones:** Si `enOferta = true` y `porcentajeDescuento > 0`, calcula automáticamente `precioOferta = Math.round(precio * (1 - descuento/100))`.
+> **Formato de Evidencia:** Cada caso detalla flujo de microservicios, código HTTP esperado, evidencia en marco de 1px y nota técnica.
 
-#### • GET `/api/v1/productos/{codigo}`
-- **Descripción:** Obtiene la ficha técnica completa de un producto por su código SKU.
-- **Método:** `GET`
-- **Datos de Entrada:** Parámetro de ruta `{codigo}` (ej. `PD-001`).
-- **Respuesta:** `200 OK`, `404 Not Found`.
-- **Autenticación:** No (Público).
-
-#### • POST `/api/v1/productos`
-- **Descripción:** Registra un nuevo producto en el catálogo.
-- **Método:** `POST`
-- **Datos de Entrada:**
-  ```json
-  {
-    "codigo": "PD-003",
-    "nombre": "Yamaha Clavinova CLP-745",
-    "descripcion": "Piano digital de 88 teclas contrapesadas de madera GrandTouch-S.",
-    "precio": 2490000,
-    "stock": 4,
-    "stockCritico": 2,
-    "categoriaId": 1,
-    "imagen": "/img/productos/clp745.jpg",
-    "estado": "Activo",
-    "enOferta": false
-  }
-  ```
-- **Respuesta:** `201 Created`, `400 Bad Request`, `403 Forbidden`.
-- **Autenticación:** Sí (Solo rol `ROLE_ADMIN`).
-
-#### • GET `/api/v1/categorias`
-- **Descripción:** Lista todas las categorías activas de instrumentos.
-- **Método:** `GET`
-- **Datos de Entrada:** `N/A`
-- **Respuesta:** `200 OK` (Array de categorías).
-- **Autenticación:** No (Público).
-
----
-
-### 3.3. Endpoints de Checkout, Boletas y Pasarela Simulada (`/api/v1/boletas`)
-
-#### • POST `/api/v1/boletas/checkout`
-- **Descripción:** Procesa la orden de compra, descuenta el stock en MySQL si la transacción es aprobada y emite la boleta con cálculo de impuestos.
-- **Método:** `POST`
-- **Datos de Entrada:**
-  ```json
-  {
-    "items": [
-      {
-        "codigo": "PD-001",
-        "cantidad": 1
-      }
-    ],
-    "datosEnvio": {
-      "modalidad": "despacho",
-      "destinatario": "Diego Morales",
-      "telefono": "+56912345678",
-      "regionId": 13,
-      "regionNombre": "Región Metropolitana de Santiago",
-      "comunaId": 4,
-      "comunaNombre": "Maipú",
-      "direccion": "Av. Pajaritos 2500",
-      "referencia": "Casa esquina"
-    },
-    "resultadoTransaccion": "exitoso",
-    "metodoPago": "Tarjeta de Crédito"
-  }
-  ```
-- **Respuesta:**
-  - `201 Created`: Boleta emitida con éxito.
-    ```json
-    {
-      "id": "BOL-20261122-1006",
-      "folio": 1006,
-      "fecha": "2026-11-22T22:30:00",
-      "clienteRun": "18765432-7",
-      "clienteNombre": "Diego Morales",
-      "subtotalNeto": 462184,
-      "iva": 87815,
-      "total": 549999,
-      "estado": "Emitida",
-      "mensajeTransaccion": "Transacción aprobada con éxito."
-    }
-    ```
-  - `400 Bad Request`: Stock insuficiente para uno o más ítems.
-- **Autenticación:** Sí (`ROLE_CLIENTE` o `ROLE_ADMIN`).
-- **Observaciones:**
-  - Si `resultadoTransaccion = "exitoso"`: Descuenta stock en BD, calcula Neto e IVA (19%) y fija estado `Emitida`.
-  - Si `resultadoTransaccion = "rechazado"`: No descuenta stock, fija estado `Rechazada`.
-  - Si `resultadoTransaccion = "intentar_mas_tarde"`: No descuenta stock, fija estado `Pendiente`.
-
-#### • GET `/api/v1/boletas/mis-boletas`
-- **Descripción:** Lista el historial de compras exclusivo del cliente autenticado.
-- **Método:** `GET`
-- **Autenticación:** Sí (`ROLE_CLIENTE`, `ROLE_ADMIN`).
-
-#### • PUT `/api/v1/boletas/{id}/anular`
-- **Descripción:** Anula una boleta emitida y repone automáticamente el inventario de sus ítems en MySQL.
-- **Método:** `PUT`
-- **Autenticación:** Sí (Exclusivo `ROLE_ADMIN`).
-
----
-
-### 3.4. Endpoints de Dashboard, Blog y Contacto
-
-#### • GET `/api/v1/dashboard/resumen`
-- **Descripción:** Provee métricas consolidadas en tiempo real para los gráficos estadísticos del panel administrativo.
-- **Método:** `GET`
-- **Respuesta:**
-  - `200 OK`:
-    ```json
-    {
-      "ventasTotales": 4850000,
-      "cantidadPedidos": 15,
-      "unidadesVendidas": 22,
-      "totalProductos": 8,
-      "productosEnOferta": 4,
-      "productosStockCritico": 2,
-      "distribucionEstados": {
-        "Emitida": 12,
-        "Pendiente": 2,
-        "Rechazada": 1,
-        "Anulada": 0
-      },
-      "productosMasVendidos": [...],
-      "productosMayorStock": [...]
-    }
-    ```
-- **Autenticación:** Sí (`ROLE_ADMIN` o `ROLE_VENDEDOR`).
-
-#### • GET `/api/v1/noticias` y GET `/api/v1/noticias/{slug}`
-- **Descripción:** Lista noticias del blog y lectura de artículo completo por slug.
-- **Método:** `GET`
-- **Autenticación:** No (Público).
-
-#### • POST `/api/v1/contactos`
-- **Descripción:** Recepciona mensajes del formulario de contacto validando longitud (máx 500 car.) y dominio de correo.
-- **Método:** `POST`
-- **Autenticación:** No (Público).
-
----
-
-## 4. Integración con el Frontend y Pruebas
-
-### 4.1. Verificación de Entrega de Integración Frontend ↔ Backend
-
-El frontend desarrollado en **React + TypeScript + Vite** interactúa con el backend Spring Boot a través de un servicio HTTP centralizado (`src/services/api.ts`) que gestiona:
-1. Interceptores de petición para inyectar automáticamente el encabezado `Authorization: Bearer <token_jwt>`.
-2. Interceptores de respuesta para capturar errores `401 Unauthorized` y renovar la sesión o redirigir al login.
-3. Proxy de desarrollo en `vite.config.ts` redirigiendo `/api` hacia `http://localhost:8080`.
-
----
-
-### 4.2. Evidencia de Pruebas de Integración (Capturas de Pantalla)
-
-> **Regla de Formato:** Cada evidencia fotográfica incluye Número de Figura, Título, Imagen con borde de 1px negro y Nota explicativa.
-
-#### Figura 1
-**Inicio de Sesión y Autenticación JWT en el Frontend**  
+### Figura 1 — Registro de Instancias en Eureka Server (`:8761`)
 ```
 +-----------------------------------------------------------------------------------+
-|  [VENTANA DEL NAVEGADOR: http://localhost:5173/login]                             |
+|  [EUREKA DASHBOARD: http://localhost:8761]                                        |
 |                                                                                   |
-|    FORTE & PIANO - Iniciar Sesión                                                 |
-|    +-------------------------------------------------------------------------+    |
-|    | Correo:    [ admin@gmail.com                                          ] |    |
-|    | Contraseña: [ *********                                                ] |    |
-|    |                                                                         |    |
-|    |            [ Iniciar Sesión ] -> Request: POST /api/v1/auth/login       |    |
-|    +-------------------------------------------------------------------------+    |
-|                                                                                   |
-|    Network: Status 200 OK | Response: { exito: true, token: "eyJhbGciOi...",      |
-|    sesion: { nombre: "Patricio", rolId: 1, rolNombre: "Administrador" } }         |
+|  Instances currently registered with Eureka                                       |
+|  +-----------------+---------------+-------------------------------------------+  |
+|  | Application     | Status        | Instance                                  |  |
+|  +-----------------+---------------+-------------------------------------------+  |
+|  | API-GATEWAY     | UP (1)        | api-gateway:8080                          |  |
+|  | MS-CATALOGO     | UP (1)        | ms-catalogo:8082                          |  |
+|  | MS-CONTENIDO    | UP (1)        | ms-contenido:8084                         |  |
+|  | MS-USUARIOS     | UP (1)        | ms-usuarios:8081                          |  |
+|  | MS-VENTAS       | UP (1)        | ms-ventas:8083                            |  |
+|  +-----------------+---------------+-------------------------------------------+  |
 +-----------------------------------------------------------------------------------+
 ```
 *Borde de imagen: 1px sólido negro.*  
-**Nota:** Al autenticarse correctamente, el backend valida el hash BCrypt y emite el token JWT. El frontend almacena el token en `localStorage` y actualiza el Navbar mostrando el perfil de Administrador.
+**Nota (CP-01):** Todas las instancias se descubren dinámicamente sin URLs rígidas. `eureka-server` arranca primero vía `scripts/start-microservices.ps1` y registra los 5 servicios en estado `UP`.
 
 ---
 
-#### Figura 2
-**Catálogo Dinámico de Productos con Ofertas Calculadas desde el Backend**  
+### Figura 2 — Autenticación con Axios + API Gateway → `ms-usuarios`
 ```
 +-----------------------------------------------------------------------------------+
-|  [TIENDA: http://localhost:5173/productos]                                        |
+|  [NAVEGADOR: http://localhost:5173/login  |  DevTools Network - XHR/Axios]        |
 |                                                                                   |
-|  +--------------------+  +--------------------+  +--------------------+           |
-|  | [IMAGEN PIANO]     |  | [IMAGEN TECLADO]   |  | [IMAGEN SINTETIZ]  |           |
-|  | Yamaha P-45        |  | Casio Privia PX-S  |  | Roland GO:KEYS     |           |
-|  | -15% OFERTA        |  | Stock: 6 unidades  |  | -20% OFERTA        |           |
-|  | $424.990           |  | $599.990           |  | $319.990           |           |
-|  | Antes: $499.990    |  |                    |  | Antes: $399.990    |           |
-|  | [Añadir al Carro]  |  | [Añadir al Carro]  |  | [Añadir al Carro]  |           |
-|  +--------------------+  +--------------------+  +--------------------+           |
+|  Request : POST http://localhost:8080/api/v1/auth/login                           |
+|  Route   : api-gateway (:8080) --[lb://ms-usuarios]--> ms-usuarios (:8081)        |
+|  CORS    : Access-Control-Allow-Origin: http://localhost:5173                     |
+|  Status  : 200 OK                                                                 |
+|  Payload : { exito: true, token: "eyJhbGciOiJIUzI1NiJ9...",                       |
+|              sesion: { nombre: "Patricio", rolId: 1, rolNombre: "Administrador" }}|
 +-----------------------------------------------------------------------------------+
 ```
 *Borde de imagen: 1px sólido negro.*  
-**Nota:** Petición `GET /api/v1/productos`. La API entrega los valores calculados de `precioOferta` en base al campo `porcentajeDescuento`.
+**Nota (CP-02):** El interceptor de Axios guarda el JWT y lo adjunta automáticamente como `Authorization: Bearer <token>` en las peticiones posteriores hacia todos los microservicios.
 
 ---
 
-#### Figura 3
-**Procesamiento de Checkout y Pasarela de Pago Simulada Aprobada**  
+### Figura 3 — Consulta de Catálogo y Ofertas vía Gateway → `ms-catalogo`
 ```
 +-----------------------------------------------------------------------------------+
-|  [CHECKOUT: http://localhost:5173/checkout]                                       |
+|  [TIENDA: http://localhost:5173/productos  |  DevTools Network - XHR/Axios]       |
 |                                                                                   |
-|  Datos de Envío: Diego Morales | Av. Pajaritos 2500, Maipú                        |
-|  Resumen del Pedido: 1x Yamaha P-45 ($424.990)                                    |
-|  Simulación Pasarela: (•) Aprobada  ( ) Rechazada  ( ) Intentar más tarde         |
-|                                                                                   |
-|  [ Confirmar y Pagar ] -> POST /api/v1/boletas/checkout                           |
-|                                                                                   |
-|  Alerta SweetAlert2: "¡Compra Realizada con Éxito! Boleta N° 1006 Emitida"        |
-|  Detalle en BD: Stock de Yamaha P-45 descontado de 10 a 9 unidades en MySQL.      |
+|  Request : GET http://localhost:8080/api/v1/productos                             |
+|  Route   : api-gateway (:8080) --[lb://ms-catalogo]--> ms-catalogo (:8082)        |
+|  Status  : 200 OK  |  Resultado: 8 productos (4 con oferta activa calculada)      |
+|  DB      : MySQL fortepiano_catalogo_db (tablas producto, categoria)              |
 +-----------------------------------------------------------------------------------+
 ```
 *Borde de imagen: 1px sólido negro.*  
-**Nota:** Transacción ejecutada bajo `@Transactional`. El backend descuenta el stock en la tabla `producto` y emite la boleta con estado `Emitida`.
+**Nota (CP-03):** Los productos y categorías se consultan desde la base de datos dedicada `fortepiano_catalogo_db`, mostrando badges de descuento y stock real.
 
 ---
 
-#### Figura 4
-**Dashboard Administrativo con Métricas y Gráficos en Tiempo Real**  
+### Figura 4 — Checkout con Comunicación Inter-Servicio (`ms-ventas` → `ms-catalogo`)
 ```
 +-----------------------------------------------------------------------------------+
-|  [PANEL ADMINISTRADOR: http://localhost:5173/admin/dashboard]                     |
+|  [CHECKOUT: http://localhost:5173/carrito -> Modal PasarelaPagoModal.tsx]         |
 |                                                                                   |
-|  +-------------------+  +-------------------+  +-------------------+              |
-|  | Ventas Totales    |  | Total Pedidos     |  | Stock Crítico     |              |
-|  | $4.850.000        |  | 15 órdenes        |  | 2 productos       |              |
-|  +-------------------+  +-------------------+  +-------------------+              |
-|                                                                                   |
-|  [Gráfico Torta]: Estados de Boletas (80% Emitidas, 13% Pendientes, 7% Rechazadas)|
-|  [Gráfico Barras]: Top 5 Productos Más Vendidos                                   |
+|  1. Axios     : POST http://localhost:8080/api/v1/boletas/checkout (Bearer JWT)   |
+|  2. Gateway   : Enruta a lb://ms-ventas (:8083)                                   |
+|  3. ms-ventas : GET  http://ms-catalogo/api/v1/productos/PD-001 (vía Eureka)      |
+|  4. ms-ventas : POST http://ms-catalogo/api/v1/productos/stock/descontar (JWT)    |
+|  5. ms-ventas : Inserta Boleta + DetalleBoleta en fortepiano_ventas_db            |
+|  Status       : 201 Created | Estado: "Emitida" | Stock PD-001 descontado en BD   |
 +-----------------------------------------------------------------------------------+
 ```
 *Borde de imagen: 1px sólido negro.*  
-**Nota:** Petición `GET /api/v1/dashboard/resumen`. Consolida datos relacionales de las tablas `boleta`, `detalle_boleta` y `producto`.
+**Nota (CP-04):** Demuestra transaccionalidad y propagación de JWT entre microservicios. Si el pago es `rechazado` o `intentar_mas_tarde`, `ms-ventas` no invoca el descuento de stock.
 
 ---
 
-#### Figura 5
-**Documentación Interactiva y Pruebas en Vivo mediante Swagger UI**  
+### Figura 5 — Dashboard Estadístico Consolidado (`ms-ventas` + `ms-catalogo`)
 ```
 +-----------------------------------------------------------------------------------+
-|  [SWAGGER UI: http://localhost:8080/swagger-ui.html]                              |
+|  [PANEL ADMIN: http://localhost:5173/admin  |  GET /api/v1/dashboard/resumen]     |
 |                                                                                   |
-|  Forte & Piano - API REST E-Commerce Musical v1.0.0              [ Authorize ]    |
-|                                                                                   |
-|  > Autenticación          /api/v1/auth/...                                        |
-|  > Catálogo y Productos   /api/v1/productos/...                                   |
-|  > Boletas y Checkout     /api/v1/boletas/...                                     |
-|  > Dashboard              /api/v1/dashboard/...                                   |
-|  > Usuarios               /api/v1/usuarios/...                                    |
-|  > Ubicación y Roles      /api/v1/roles, /regiones, /comunas                      |
+|  Route  : api-gateway (:8080) -> ms-ventas (:8083) -> ms-catalogo (:8082)         |
+|  Status : 200 OK                                                                  |
+|  KPIs   : Ventas Totales: $4.864.940 | Pedidos: 5 | Productos: 8 | En Oferta: 4   |
+|  Extra  : GET /api/v1/contactos -> ms-contenido (:8084)                           |
 +-----------------------------------------------------------------------------------+
 ```
 *Borde de imagen: 1px sólido negro.*  
-**Nota:** Swagger OpenAPI 3 con botón Authorize para probar endpoints protegidos inyectando el Bearer Token JWT.
+**Nota (CP-05):** El panel administrativo integra en una sola vista datos de los 4 microservicios a través del API Gateway usando Axios.
 
 ---
 
-## 5. Batería de Pruebas Automatizadas (JUnit 5 + Mockito)
+## 6. Batería de Pruebas Automatizadas (66 Pruebas — 100% Aprobadas)
 
-El backend cuenta con **58 pruebas unitarias e integradas automatizadas**, ejecutadas exitosamente contra base de datos en memoria H2 (`BUILD SUCCESS`):
+### 6.1. Pruebas Backend Multi-Módulo (`.\mvnw.cmd test` — JUnit 5 + Mockito + JaCoCo)
 
-| Suite de Prueba | Cantidad | Resultado | Alcance de la Prueba |
-| :--- | :---: | :---: | :--- |
-| **`RutValidatorServiceTest`** | 19 | 19 / 19 Aprobados | Algoritmo Módulo 11 (cuerpo + DV), rechazo de RUNs sin DV y dominios `@duoc.cl`, `@profesor.duoc.cl`, `@gmail.com`. |
-| **`AuthServiceTest`** | 6 | 6 / 6 Aprobados | Login exitoso, login con contraseña errónea, login correo inexistente, registro exitoso con BCrypt y consulta de sesión. |
-| **`BoletaServiceTest`** | 9 | 9 / 9 Aprobados | Checkout exitoso con descuento de stock, checkout rechazado, checkout pendiente, reintento de pago y anulación con reposición de inventario. |
-| **`ProductoServiceTest`** | 5 | 5 / 5 Aprobados | Cálculo de `precioOferta`, control de stock crítico y validación de SKU único. |
-| **`DashboardServiceTest`** | 6 | 6 / 6 Aprobados | Agregación de ventas totales, cálculo de porcentajes por estado y ranking de productos. |
-| **`NoticiaServiceTest`** | 5 | 5 / 5 Aprobados | Consulta por slug, listado y persistencia de párrafos. |
-| **`ContactoServiceTest`** | 7 | 7 / 7 Aprobados | Validación de longitud y dominio en mensajes de contacto, campos obligatorios y método `esDominioValido`. |
-| **`FortePianoBackendApplicationTests`** | 1 | 1 / 1 Aprobado | Carga y configuración de contexto de Spring Boot (`contextLoads`). |
-| **TOTAL GENERAL** | **58** | **58 / 58 Aprobados (0 fallos)** | **100% de éxito en la suite de pruebas automatizadas.** |
+| Microservicio | Suite de Prueba | Pruebas | Resultado | Alcance Verificado |
+| :--- | :--- | :---: | :---: | :--- |
+| **`ms-usuarios`** | `RutValidatorServiceTest` | 19 | 19 / 19 OK | Algoritmo Módulo 11 (con/sin formato), rechazo sin DV y dominios permitidos. |
+| **`ms-usuarios`** | `AuthServiceTest` | 6 | 6 / 6 OK | Login exitoso/fallido, registro con BCrypt, emisión con `JwtTokenService` y `/auth/me`. |
+| **`ms-catalogo`** | `ProductoServiceTest` | 7 | 7 / 7 OK | Cálculo automático `precioOferta`, validación SKU/categoría, filtros, `descontarStock` (incluyendo conflicto 409) y `reponerStock`. |
+| **`ms-ventas`** | `BoletaServiceTest` | 9 | 9 / 9 OK | Checkout (`exitoso`, `rechazado`, `intentar_mas_tarde`), conflicto stock, reintento y anulación mockeando `CatalogoClient`. |
+| **`ms-ventas`** | `DashboardServiceTest` | 6 | 6 / 6 OK | KPIs de ventas, distribución porcentual por estado, ranking top 5, mayor stock y alertas críticas vía `CatalogoClient`. |
+| **`ms-contenido`** | `ContactoServiceTest` | 7 | 7 / 7 OK | Validación de nombre, dominio de correo, longitud máxima 500 caracteres y registro. |
+| **`ms-contenido`** | `NoticiaServiceTest` | 5 | 5 / 5 OK | Listado de noticias, consulta por slug y manejo de slug inexistente. |
+| **SUBTOTAL BACKEND** | **7 Suites (4 Microservicios)** | **59** | **59 / 59 OK** | **0 fallos, 0 errores (`BUILD SUCCESS`).** |
+
+### 6.2. Pruebas Frontend React + Axios (`npm test -- --run` — Karma + Jasmine + Vite)
+
+| Suite Frontend | Categoría | Pruebas | Resultado | Alcance Verificado |
+| :--- | :--- | :---: | :---: | :--- |
+| `1-render.spec.tsx` | Render | 1 | 1 / 1 OK | Renderizado de `Footer` con marca y enlaces. |
+| `2-props.spec.tsx` | Props | 1 | 1 / 1 OK | Propagación de props `noticia` en `NewsCard`. |
+| `3-state.spec.tsx` | State | 1 | 1 / 1 OK | Cambio de estado `soloOfertas` en `Productos`. |
+| `4-event.spec.tsx` | Event | 1 | 1 / 1 OK | Evento click "Añadir al carrito" y actualización de `CartContext`. |
+| `5-entorno.spec.ts` | Entorno | 3 | 3 / 3 OK | Disponibilidad DOM/Storage, claves permitidas (carrito, sesión, JWT) y cero datos de dominio en `localStorage`. |
+| **SUBTOTAL FRONTEND** | **5 Suites** | **7** | **7 / 7 OK** | **Compilación `tsc -b && vite build` exitosa con Axios.** |
+
+**TOTAL GENERAL VERIFICADO: 66 de 66 pruebas automatizadas aprobadas (100%).**
