@@ -1,75 +1,68 @@
-# Forte & Piano — Backend Spring Boot (`forte-piano-backend`)
+# Forte & Piano — Backend en Arquitectura de Microservicios (Spring Boot + Spring Cloud)
 
-API REST para el sistema E-Commerce musical **Forte & Piano**, desarrollada en **Spring Boot 4 / Java 21** con **MySQL**, **Spring Data JPA**, **Spring Security + JWT** y documentación interactiva con **Swagger / OpenAPI 3**.
-
-- **Repositorio Backend:** [https://github.com/patricioisaias/forte-piano-backend](https://github.com/patricioisaias/forte-piano-backend)
-- **Repositorio Frontend:** [https://github.com/lich73/forte-piano-react](https://github.com/lich73/forte-piano-react)
-- **Centro de Documentación:** Consulte [docs/README.md](docs/README.md)
-- **Matriz de Endpoints y Documentación de API:** [docs/documentacion-api-fortepiano.md](docs/documentacion-api-fortepiano.md) | Versión PDF: [docs/pdf/documentacion-api-fortepiano.pdf](docs/pdf/documentacion-api-fortepiano.pdf)
-- **Especificación de Requisitos de Software (ERS v2.0):** [docs/ERS-FortePiano-v2.0.md](docs/ERS-FortePiano-v2.0.md) | Versión PDF: [docs/pdf/ERS-FortePiano-v2.0.pdf](docs/pdf/ERS-FortePiano-v2.0.pdf)
-- **Documentación de Pruebas e Integración de APIs:** [docs/documentacion-pruebas-integracion-api.md](docs/documentacion-pruebas-integracion-api.md) | Versión PDF: [docs/pdf/documentacion-pruebas-integracion-api.pdf](docs/pdf/documentacion-pruebas-integracion-api.pdf)
-- **Manual de Usuario:** [docs/manual-de-usuario-fortepiano.md](docs/manual-de-usuario-fortepiano.md) | Versión PDF: [docs/pdf/manual-de-usuario-fortepiano.pdf](docs/pdf/manual-de-usuario-fortepiano.pdf)
+Plataforma e-commerce de instrumentos musicales **Forte & Piano** (Duoc UC — `DSY1104` Desarrollo Fullstack II), implementada bajo una **arquitectura de microservicios** con **Spring Boot 4.1.3**, **Java 21**, **Spring Cloud 2025.1.5** (**Netflix Eureka Server** + **Spring Cloud Gateway WebMVC**), **JWT Stateless** y bases de datos dedicadas en **MySQL** (*Database-per-Service*).
 
 ---
 
-## 👥 Equipo y Distribución de Módulos Paralelos
+## Arquitectura del Ecosistema
 
-El desarrollo se realiza de forma **100% paralela (no secuencial)**, con dominios verticales desacoplados (cero colisiones de merge):
-
-| Integrante | Módulo | Ramas de Trabajo | Entidades Principales |
-| :--- | :--- | :--- | :--- |
-| **Patricio Céspedes** | **Módulo A:** Identidad, Usuarios, Geografía y Seguridad JWT | `feat/patricio-usuarios-ubicacion`<br>`feat/patricio-security-jwt-auth` | `Rol`, `Region`, `Comuna`, `Usuario` |
-| **Daniel Aedo** | **Módulo B:** Catálogo, Ofertas, Checkout, Boletas y Pasarela Simulada | `feat/daniel-catalogo-ofertas`<br>`feat/daniel-boletas-pasarela` | `Categoria`, `Producto`, `Boleta`, `DetalleBoleta` |
-| **Angelo Ponce** | **Módulo C:** Blog, Contacto, Dashboard Estadístico y QA | `feat/angelo-blog-contacto`<br>`feat/angelo-dashboard-swagger` | `Noticia`, `MensajeContacto`, `DashboardResumenDto` |
-
-> 💡 **Nota para el equipo:** En [docs/plan-migracion-backend-springboot.md](docs/plan-migracion-backend-springboot.md) encontrarán los **prompts listos para copiar y pegar en Antigravity** para cada uno de los módulos.
-
----
-
-## 🚀 Inicio Rápido para Desarrolladores
-
-### 1. Clonar y posicionarse en `main`
-```bash
-git clone https://github.com/patricioisaias/forte-piano-backend.git
-cd forte-piano-backend
-git checkout main
-git pull origin main
-```
-
-### 2. Crear su rama de trabajo según su módulo
-
-- **Patricio:**
-  ```bash
-  git checkout -b feat/patricio-usuarios-ubicacion
-  ```
-- **Daniel:**
-  ```bash
-  git checkout -b feat/daniel-catalogo-ofertas
-  ```
-- **Angelo:**
-  ```bash
-  git checkout -b feat/angelo-blog-contacto
-  ```
+| Módulo | Puerto | Base de Datos MySQL | Rutas expuestas en API Gateway (`:8080`) | Responsabilidad |
+| :--- | :---: | :--- | :--- | :--- |
+| **`eureka-server`** | `8761` | — | Panel en `http://localhost:8761` | Service Registry & Discovery (`@EnableEurekaServer`). |
+| **`api-gateway`** | `8080` | — | Punto único `/api/v1/**` | Enrutamiento dinámico `lb://` vía Eureka y **CORS centralizado** para el frontend React (`:5173`). |
+| **`common-security`** | *(lib)* | — | — | Librería compartida de validación **JWT stateless** (`JwtTokenService`, `JwtAuthenticationFilter`) y `ApiErrorDto`. |
+| **`ms-usuarios`** | `8081` | `fortepiano_usuarios_db` | `/api/v1/auth/**`, `/api/v1/usuarios/**`, `/api/v1/roles/**`, `/api/v1/regiones/**`, `/api/v1/comunas/**` | Login/Registro, RUN Módulo 11, emisión de JWT, CRUD de usuarios y tablas maestras. |
+| **`ms-catalogo`** | `8082` | `fortepiano_catalogo_db` | `/api/v1/productos/**`, `/api/v1/categorias/**` | Catálogo de productos, categorías, ofertas y ajuste atómico de stock (`/stock/descontar`, `/stock/reponer`). |
+| **`ms-ventas`** | `8083` | `fortepiano_ventas_db` | `/api/v1/boletas/**`, `/api/v1/dashboard/**` | Checkout con pasarela simulada, mis boletas, reintento/anulación y Dashboard KPIs. Se comunica con `ms-catalogo` vía Eureka (`@LoadBalanced RestClient`). |
+| **`ms-contenido`** | `8084` | `fortepiano_contenido_db` | `/api/v1/noticias/**`, `/api/v1/contactos/**` | Blog musical y mensajes de contacto. |
 
 ---
 
-## ⚙️ Configuración y Ejecución
+## Requisitos Previos
 
-### Requisitos Previos
 - **Java 21 JDK**
-- **MySQL 8.x** activo en `localhost:3306` (usuario `root`, sin contraseña por defecto).
-  > La base de datos `fortepiano_db` se crea automáticamente al levantar el proyecto si no existe.
+- **MySQL 8.x** activo en `localhost:3306` (usuario `root`, sin contraseña por defecto; cada microservicio crea automáticamente su esquema con `createDatabaseIfNotExist=true`).
+- **Frontend React** (`forte-piano-react`, rama `feat/migracion-axios`) usando **Axios** apuntando al API Gateway en `http://localhost:8080/api/v1`.
 
-### Ejecutar el Backend
-```bash
-# En Windows:
-.\mvnw.cmd spring-boot:run
+---
 
-# En Linux / macOS:
-./mvnw spring-boot:run
+## Ejecución Rápida (Todos los Microservicios)
+
+### 1. Compilar y ejecutar todas las pruebas unitarias
+```powershell
+.\mvnw.cmd test
 ```
 
-### URLs de Interés
-- **API Base:** `http://localhost:8080/api/v1`
-- **Swagger UI:** `http://localhost:8080/swagger-ui.html`
-- **OpenAPI Docs:** `http://localhost:8080/v3/api-docs`
+### 2. Empaquetar y levantar el ecosistema completo (Eureka + 4 Microservicios + API Gateway)
+```powershell
+.\scripts\start-microservices.ps1 -Rebuild
+```
+- Panel de Eureka: `http://localhost:8761`
+- Punto de entrada para el Frontend (Axios): `http://localhost:8080/api/v1`
+
+### 3. Detener todos los microservicios
+```powershell
+.\scripts\stop-microservices.ps1
+```
+
+### Ejecución manual individual (opcional)
+Si deseas correr un módulo específico con Maven:
+```powershell
+.\mvnw.cmd -pl eureka-server spring-boot:run
+.\mvnw.cmd -pl ms-usuarios spring-boot:run
+.\mvnw.cmd -pl ms-catalogo spring-boot:run
+.\mvnw.cmd -pl ms-ventas spring-boot:run
+.\mvnw.cmd -pl ms-contenido spring-boot:run
+.\mvnw.cmd -pl api-gateway spring-boot:run
+```
+
+---
+
+## Cuentas Semilla de Prueba
+
+| Perfil | Correo | Contraseña | RUN |
+| :--- | :--- | :--- | :--- |
+| **Administrador** | `admin@gmail.com` | `admin123` | `11111111-1` |
+| **Vendedor** | `vendedor@gmail.com` | `vend1234` | `22222222-2` |
+| **Cliente 1** | `camila@gmail.com` | `cliente1` | `12345678-5` |
+| **Cliente 2** | `diego@duoc.cl` | `diego123` | `18765432-7` |
