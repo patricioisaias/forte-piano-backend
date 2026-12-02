@@ -102,6 +102,7 @@ Write-Host "`n================================================================" 
 Write-Host " Forte & Piano Microservicios INICIADOS" -ForegroundColor Green
 Write-Host "  - Eureka Dashboard : http://localhost:8761"
 Write-Host "  - API Gateway      : http://localhost:8080/api/v1"
+Write-Host "  - Swagger UI (All) : http://localhost:8080/swagger-ui.html"
 Write-Host "  - ms-usuarios      : http://localhost:8081"
 Write-Host "  - ms-catalogo      : http://localhost:8082"
 Write-Host "  - ms-ventas        : http://localhost:8083"

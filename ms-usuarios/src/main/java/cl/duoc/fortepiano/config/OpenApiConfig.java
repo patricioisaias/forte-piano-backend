@@ -5,6 +5,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
+import io.swagger.v3.oas.models.servers.Server;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -14,16 +15,17 @@ public class OpenApiConfig {
     public OpenAPI customOpenAPI() {
         final String schemeName = "bearerAuth";
         return new OpenAPI()
-            .info(new Info()
-                .title("Forte & Piano - API REST E-Commerce Musical")
-                .version("v1.0.0")
-                .description("API REST en Spring Boot con JWT, Ofertas, Pasarela de Pago Simulada y Dashboard (DSY1104)."))
-            .addSecurityItem(new SecurityRequirement().addList(schemeName))
-            .components(new Components()
-                .addSecuritySchemes(schemeName, new SecurityScheme()
-                    .name(schemeName)
-                    .type(SecurityScheme.Type.HTTP)
-                    .scheme("bearer")
-                    .bearerFormat("JWT")));
+                .addServersItem(new Server().url("/").description("API Gateway / Servidor Actual"))
+                .info(new Info()
+                        .title("Forte & Piano — ms-usuarios")
+                        .version("v2.0.0")
+                        .description("Microservicio de Autenticación JWT, Usuarios, Roles, Regiones y Comunas (DSY1104)."))
+                .addSecurityItem(new SecurityRequirement().addList(schemeName))
+                .components(new Components()
+                        .addSecuritySchemes(schemeName, new SecurityScheme()
+                                .name(schemeName)
+                                .type(SecurityScheme.Type.HTTP)
+                                .scheme("bearer")
+                                .bearerFormat("JWT")));
     }
 }

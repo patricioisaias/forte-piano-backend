@@ -39,6 +39,7 @@ Plataforma e-commerce de instrumentos musicales **Forte & Piano** (Duoc UC — `
 ```
 - Panel de Eureka: `http://localhost:8761`
 - Punto de entrada para el Frontend (Axios): `http://localhost:8080/api/v1`
+- Swagger UI unificado (4 microservicios): `http://localhost:8080/swagger-ui.html`
 
 ### 3. Detener todos los microservicios
 ```powershell
