@@ -22,6 +22,7 @@ Plataforma e-commerce de instrumentos musicales **Forte & Piano** (Duoc UC — `
 
 - **Java 21 JDK**
 - **MySQL 8.x** activo en `localhost:3306` (usuario `root`, sin contraseña por defecto; cada microservicio crea automáticamente su esquema con `createDatabaseIfNotExist=true`).
+- **Archivo `.env` con `JWT_SECRET`:** copia `.env.example` a `.env` y genera una clave segura de al menos 256 bits (`openssl rand -base64 32`). El archivo `.env` está ignorado por Git.
 - **Frontend React** (`forte-piano-react`, rama `feat/migracion-axios`) usando **Axios** apuntando al API Gateway en `http://localhost:8080/api/v1`.
 
 ---

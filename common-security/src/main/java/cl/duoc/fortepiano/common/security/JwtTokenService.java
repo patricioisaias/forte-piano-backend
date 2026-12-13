@@ -16,14 +16,20 @@ import java.util.function.Function;
 @Service
 public class JwtTokenService {
 
-    @Value("${jwt.secret:FortePianoClaveSecretaSuperSeguraEvaluacion3DuocUC2026!}")
+    @Value("${jwt.secret}")
     private String secretKey;
 
     @Value("${jwt.expiration-ms:86400000}")
     private long jwtExpirationMs;
 
     private SecretKey getSignInKey() {
+        if (secretKey == null || secretKey.isBlank()) {
+            throw new IllegalStateException("La variable de entorno JWT_SECRET (jwt.secret) es obligatoria.");
+        }
         byte[] keyBytes = secretKey.getBytes(StandardCharsets.UTF_8);
+        if (keyBytes.length < 32) {
+            throw new IllegalStateException("JWT_SECRET debe tener al menos 32 bytes (256 bits) para HS256.");
+        }
         return Keys.hmacShaKeyFor(keyBytes);
     }
 
